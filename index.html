@@ -53,7 +53,7 @@ const KW={Transporte:['uber','posto','gasolina','combust','pedagio','estacion'],
 const catOf=(d,t)=>{if(t==='receita')return'Receitas';const n=norm(d);for(const c in KW)if(KW[c].some(k=>n.includes(k)))return c;return'Outros'};
 const MES={JAN:1,FEV:2,MAR:3,ABR:4,MAI:5,JUN:6,JUL:7,AGO:8,SET:9,OUT:10,NOV:11,DEZ:12};
 const iso=(y,m,d)=>y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-let S={sb:null,user:null,tab:'inicio',mes:new Date().toISOString().slice(0,7),tx:[],meta:1000,from:'',to:''};
+let S={sb:null,user:null,tab:'inicio',mes:new Date().toISOString().slice(0,7),tx:[],meta:1000,from:'',to:'',open:''};
 const say=t=>$('#msg').textContent=t;
 
 /* ---------- dados ---------- */
@@ -71,7 +71,8 @@ async function load(){
   const b=await S.sb.from('ajustes').select('meta').maybeSingle();
   if(b.data)S.meta=+b.data.meta;
 }
-const inMonth=()=>S.tx.filter(x=>x.data.startsWith(S.mes));
+const ref=x=>x.competencia||x.data;
+const inMonth=()=>S.tx.filter(x=>ref(x).startsWith(S.mes));
 const tot=l=>({r:l.filter(x=>x.tipo==='receita').reduce((s,x)=>s+ +x.valor,0),d:l.filter(x=>x.tipo==='despesa').reduce((s,x)=>s+ +x.valor,0)});
 async function add(rows){
   rows=rows.map(r=>({...r,user_id:S.user.id}));
@@ -100,7 +101,7 @@ function parse(L){
       const m=l.match(/^(\d{2}) ([A-Z]{3}) (?:[•·]+ ?\d{4} )?(.+?) ([−-])?R\$ ?([\d.]+,\d{2})$/);
       if(!m||!MES[m[2]]||/^Pagamento/i.test(m[3]))return;
       const mm=MES[m[2]],v=num(m[5])*(m[4]?-1:1);
-      r.push({data:iso(mm>m0?y0-1:y0,mm,m[1]),descricao:m[3].trim(),valor:v,tipo:'despesa',origem:'fatura'});
+      r.push({data:iso(mm>m0?y0-1:y0,mm,m[1]),descricao:m[3].trim(),valor:v,tipo:'despesa',origem:'fatura',competencia:iso(y0,m0,due[1])});
     });
   }else{
     let d=null,t=null;
@@ -130,7 +131,7 @@ async function importar(f){
     const ok=confirm('Importar '+rows.length+' lançamentos ('+ds[0].split('-').reverse().join('/')+' a '+ds[ds.length-1].split('-').reverse().join('/')+')? Os já importados não duplicam.');
     if(!ok)return say('');
     await add(rows);say(rows.length+' lançamentos lidos. Confira em Lançamentos.');
-    S.tab='lanc';S.mes=ds[ds.length-1].slice(0,7);render();
+    S.tab='lanc';S.mes=(rows[0].competencia||ds[ds.length-1]).slice(0,7);render();
   }catch(e){say('Falha ao ler o PDF: '+e.message)}
 }
 
@@ -148,12 +149,12 @@ async function frase(t){
 
 /* ---------- telas ---------- */
 function monthSel(){
-  const ms=[...new Set([new Date().toISOString().slice(0,7),S.mes,...S.tx.map(x=>x.data.slice(0,7))])].sort().reverse();
+  const ms=[...new Set([new Date().toISOString().slice(0,7),S.mes,...S.tx.map(x=>ref(x).slice(0,7))])].sort().reverse();
   return '<select data-c="mes">'+ms.map(m=>'<option value="'+m+'"'+(m===S.mes?' selected':'')+'>'+new Date(m+'-15').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})+'</option>').join('')+'</select>';
 }
 function item(x){
   const inc=x.tipo==='receita';
-  return '<div class="it"><div>'+esc(x.descricao)+'<small>'+x.data.split('-').reverse().join('/')+' · '+x.origem+'</small>'+
+  return '<div class="it"><div>'+esc(x.descricao)+'<small>'+x.data.split('-').reverse().join('/')+' · '+x.origem+(x.competencia?' · fatura '+x.competencia.slice(5,7)+'/'+x.competencia.slice(0,4):'')+'</small>'+
   '<select data-c="cat" data-id="'+x.id+'">'+['Transferência',...CATS].map(c=>'<option'+(c===x.categoria?' selected':'')+'>'+c+'</option>').join('')+'</select></div>'+
   '<div style="text-align:right"><b class="'+(inc?'g':x.tipo==='transferencia'?'m':'')+'">'+(inc?'+':x.tipo==='transferencia'?'':'−')+brl(Math.abs(x.valor))+'</b><button class="x" data-a="del" data-id="'+x.id+'">×</button></div></div>';
 }
@@ -168,7 +169,7 @@ function vInicio(){
   '<h2>Atalhos</h2><div class="row"><button class="p" data-a="imp">Importar extrato/fatura</button><button class="s" data-a="tab" data-t="rel">Ver relatórios</button></div>';
 }
 function vLanc(){
-  const f=S.from||S.to,l=f?S.tx.filter(x=>(!S.from||x.data>=S.from)&&(!S.to||x.data<=S.to)):inMonth(),t=tot(l);
+  const f=S.from||S.to,l=f?S.tx.filter(x=>(!S.from||ref(x)>=S.from)&&(!S.to||ref(x)<=S.to)):inMonth(),t=tot(l);
   return '<div class="top"><h1>Lançamentos</h1>'+(f?'':monthSel())+'</div>'+
   '<div class="m">Período personalizado:</div><div class="row"><input type="date" data-c="from" value="'+S.from+'"><input type="date" data-c="to" value="'+S.to+'"></div>'+
   (f?'<button class="s" data-a="clr">Limpar período</button>':'')+
@@ -179,10 +180,10 @@ function vLanc(){
 function vRel(){
   const l=inMonth().filter(x=>x.tipo==='despesa'),by={};l.forEach(x=>by[x.categoria]=(by[x.categoria]||0)+ +x.valor);
   const ks=Object.keys(by).sort((a,b)=>by[b]-by[a]),tt=ks.reduce((s,k)=>s+by[k],0);
-  const meses=[...new Set(S.tx.map(x=>x.data.slice(0,7)))].sort().reverse().slice(0,6);
+  const meses=[...new Set(S.tx.map(x=>ref(x).slice(0,7)))].sort().reverse().slice(0,6);
   return '<div class="top"><h1>Relatórios</h1>'+monthSel()+'</div><div class="card"><div style="margin-bottom:8px">Despesas por categoria</div>'+
-  (ks.map(k=>'<div style="margin:10px 0"><div class="row" style="justify-content:space-between;margin:0;color:var(--t)"><span>'+k+'</span><span>'+brl(by[k])+' <span class="m">'+Math.round(by[k]/tt*100)+'%</span></span></div><div class="bar"><i style="width:'+by[k]/tt*100+'%"></i></div></div>').join('')||'Sem despesas neste mês.')+'</div>'+
-  '<h2>Últimos meses</h2><div class="card">'+meses.map(m=>{const t=tot(S.tx.filter(x=>x.data.startsWith(m)));return '<div class="it"><span>'+new Date(m+'-15').toLocaleDateString('pt-BR',{month:'short',year:'numeric'})+'</span><span><span class="g">'+brl(t.r)+'</span> · <span class="r">'+brl(t.d)+'</span></span></div>'}).join('')+'</div>';
+  (ks.map(k=>'<div style="margin:12px 0"><div class="row" data-a="cat" data-k="'+esc(k)+'" style="justify-content:space-between;margin:0;color:var(--t);cursor:pointer"><span>'+(S.open===k?'▾ ':'▸ ')+k+'</span><span>'+brl(by[k])+' <span class="m">'+Math.round(by[k]/tt*100)+'%</span></span></div><div class="bar"><i style="width:'+by[k]/tt*100+'%"></i></div>'+(S.open===k?'<div style="margin-top:8px;border-top:1px solid var(--b)">'+l.filter(x=>x.categoria===k).map(item).join('')+'</div>':'')+'</div>').join('')||'Sem despesas neste mês.')+'</div>'+
+  '<h2>Últimos meses</h2><div class="card">'+meses.map(m=>{const t=tot(S.tx.filter(x=>ref(x).startsWith(m)));return '<div class="it"><span>'+new Date(m+'-15').toLocaleDateString('pt-BR',{month:'short',year:'numeric'})+'</span><span><span class="g">'+brl(t.r)+'</span> · <span class="r">'+brl(t.d)+'</span></span></div>'}).join('')+'</div>';
 }
 function vAj(){
   return '<h1>Ajustes</h1><h2>Meta mensal de economia</h2><form data-f="meta" class="row"><input name="m" inputmode="decimal" value="'+String(S.meta).replace('.',',')+'"><button class="p">Salvar</button></form>'+
@@ -204,6 +205,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a;say('');
   if(a==='tab')render(b.dataset.t);
   else if(a==='imp')$('#file').click();
+  else if(a==='cat'){S.open=S.open===b.dataset.k?'':b.dataset.k;render()}
   else if(a==='clr'){S.from=S.to='';render()}
   else if(a==='del'){if(confirm('Apagar este lançamento?')){await S.sb.from('lancamentos').delete().eq('id',b.dataset.id);await load();render()}}
   else if(a==='out'){await S.sb.auth.signOut();S.user=null;render('login')}
