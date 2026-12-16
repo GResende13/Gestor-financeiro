@@ -49,6 +49,7 @@ const $=s=>document.querySelector(s);
 const brl=v=>Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const cp=s=>norm(s).replace(/[^a-z0-9]/g,'');
 const num=s=>parseFloat(s.replace(/\./g,'').replace(',','.'));
 const CATS=['Alimentação','Transporte','Saúde','Lazer','Assinaturas','Compras','Moradia','Trabalho','Viagem','Receitas','Outros'];
 const KW={Transporte:['uber','posto','gasolina','combust','pedagio','estacion'],Alimentação:['coco bambu','ifood','mercado','padaria','restaurante','lanche','almoco','jantar','pizza','zona sul','mc donalds','outback','panetteria','via mate'],Saúde:['drogas','farmacia','wellhub','academia','medic','dentista','consulta'],Lazer:['zig','rooftop','cinema','festa','show','cinesystem'],Assinaturas:['apple.com','netflix','spotify','youtube'],Viagem:['airbnb','hotel','booking'],Trabalho:['cref'],Compras:['joias','veneto','shopping','roupa'],Moradia:['aluguel','condominio','energia','internet','eletricidade','imov','conta de luz']};
@@ -108,7 +109,7 @@ function itau(L,r){
     const t=c.p.join(' ').replace(/\s+/g,' ').trim(),m=t.match(AM);
     if(!m)return;
     let ds=t.replace(m[1],' ').replace(/\s+/g,' ').trim();
-    if(!ds)return;
+    if(!ds||ds.length>140)return;
     const neg=m[1][0]==='-',v=num(m[1].replace('-','')),raw=ds;
     ds=ds.replace(/^COMPRA D[ÉE]BITO\s+/i,'');
     if(/^PAGAMENTO DE PIX QR/i.test(ds))ds='Pix · '+ds.replace(/^PAGAMENTO DE PIX QR\s*/i,'').replace(/\bCODE\b\s*/,'').replace(/\s+/g,' ').trim();
@@ -121,12 +122,13 @@ function itau(L,r){
     r.push({data:c.d,descricao:ds,valor:v,tipo:tp,origem:'extrato Itaú'});
   };
   L.forEach(l=>{
-    if(/^(Lan[cç]amentos futuros|Sa[ií]das futuras)/i.test(l)){end();on=false;return}
-    if(/^Lan[cç]amentos$/i.test(l)){end();on=true;return}
-    if(/^Posi[cç][aã]o consolidada/i.test(l)){end();on=false;return}
-    if(!on||/^Data Lan[cç]amentos/i.test(l))return;
+    const c=cp(l);
+    if(c.startsWith('lancamentosfuturos')||c.startsWith('saidasfuturas')){end();on=false;return}
+    if(c==='lancamentos'){end();on=true;return}
+    if(c.startsWith('posicaoconsolidada')){end();on=false;return}
+    if(!on||c.startsWith('datalancamentosdescricao'))return;
     const m=l.match(/^(\d{2})\/(\d{2})\/(\d{4})\s*(.*)$/);
-    if(m){end();cur={d:iso(+m[3],+m[2],+m[1]),p:[m[4]]}}
+    if(m){end();cur=/^-?\d{1,3}(?:\.\d{3})*,\d{2}$/.test(m[4].trim())?null:{d:iso(+m[3],+m[2],+m[1]),p:[m[4]]}}
     else if(cur)cur.p.push(l);
   });
   end();
@@ -162,9 +164,9 @@ function bb(L,r){
   });
 }
 function parse(L){
-  const r=[],txt=L.join('\n'),due=txt.match(/FATURA\s+(\d{2})\s+([A-Z]{3})\s+(\d{4})/);
-  if(/Extrato conta corrente/i.test(txt)&&/Per[ií]odo de visualiza/i.test(txt)){itau(L,r)}
-  else if(/Dia\s+Lote\s+Documento\s+Hist[oó]rico\s+Valor/.test(txt)){bb(L,r)}
+  const r=[],txt=L.join('\n'),flat=cp(txt),due=txt.match(/FATURA\s+(\d{2})\s+([A-Z]{3})\s+(\d{4})/);
+  if(flat.includes('extratocontacorrente')&&flat.includes('periododevisualizacao')){itau(L,r)}
+  else if(flat.includes('dialotedocumentohistoricovalor')){bb(L,r)}
   else if(due&&/TRANSA[ÇC][ÕO]ES DE/.test(txt)){
     const m0=MES[due[2]],y0=+due[3];
     L.forEach(l=>{
